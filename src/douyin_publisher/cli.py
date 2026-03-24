@@ -17,8 +17,13 @@ from douyin_publisher.login import check_login, open_creator_for_login, wait_for
 from douyin_publisher.video_publish import publish_video
 
 
-def _pause_before_close(message: str = "按 Enter 关闭浏览器…") -> None:
-    if os.environ.get("DOUYIN_PY_NO_PAUSE"):
+def _pause_before_close(
+    message: str = "按 Enter 关闭浏览器…",
+    *,
+    honor_no_pause: bool = True,
+) -> None:
+    """honor_no_pause=False：即使设置了 DOUYIN_PY_NO_PAUSE 也会等待（用于填表后需人工点发布）。"""
+    if honor_no_pause and os.environ.get("DOUYIN_PY_NO_PAUSE"):
         return
     try:
         input(message)
@@ -89,9 +94,13 @@ def _cmd_publish_video(args: argparse.Namespace) -> int:
 
         if fill_only:
             print("已上传并填写标题/简介，请在浏览器中确认后手动发布。")
+            _pause_before_close(
+                "上传与填表已完成：请在浏览器中点「发布」；完成后按 Enter 关闭浏览器…",
+                honor_no_pause=False,
+            )
         else:
             print("已尝试自动发布，请在创作者后台确认状态。")
-        _pause_before_close()
+            _pause_before_close()
         return 0
 
 

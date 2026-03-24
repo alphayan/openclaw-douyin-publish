@@ -60,7 +60,7 @@ douyin-publish-py login
 | `DOUYIN_PY_PROFILE_DIR` | 持久化浏览器目录（覆盖默认 `~/.douyin-py/profile`） |
 | `DOUYIN_PY_LOGIN_TIMEOUT` | `login` 默认等待超时秒数（默认 300） |
 | `DOUYIN_PY_LOGIN_INTERVAL` | 登录轮询间隔秒数（默认 5） |
-| `DOUYIN_PY_NO_PAUSE` | 非空时脚本结束不等待 `input()`（便于自动化/测试） |
+| `DOUYIN_PY_NO_PAUSE` | 非空时多数场景不等待 `input()`；**`publish-video` 默认仅填表时仍会等待 Enter**，避免未点发布就关浏览器 |
 
 ## 测试
 
