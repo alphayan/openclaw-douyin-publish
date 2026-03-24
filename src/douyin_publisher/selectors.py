@@ -10,15 +10,22 @@ VIDEO_TAB_SELECTORS = [
     '[role="tab"]:has-text("发布视频")',
 ]
 
-# Signals that video upload UI is ready
-VIDEO_READY_SELECTORS = [
+# 必须有其一出现在 DOM 中，才认为「视频上传区」真正就绪（勿含「发布视频」文案——会与顶部 Tab 误匹配）
+VIDEO_FILE_INPUT_SELECTORS = [
     'input[type="file"][accept*="video"]',
     'input[type="file"][accept*=".mp4"]',
     'input[type="file"][accept*=".mov"]',
+]
+
+# 辅助：部分改版下 file input 挂载较慢，这些可作为「仍在加载」的旁证，不能单独作为就绪条件
+VIDEO_READY_FALLBACK_SELECTORS = [
     'text="上传视频"',
     'text="添加视频"',
     'button:has-text("上传视频")',
 ]
+
+# 兼容旧名：就绪检测应以 VIDEO_FILE_INPUT_SELECTORS 为准；勿把 Tab 文案当就绪
+VIDEO_READY_SELECTORS = VIDEO_FILE_INPUT_SELECTORS + VIDEO_READY_FALLBACK_SELECTORS
 
 VIDEO_TITLE_SELECTORS = [
     'input[placeholder*="填写作品标题"]',

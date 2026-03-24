@@ -20,7 +20,8 @@ from douyin_publisher.selectors import (
     DRAFT_DISMISS_SELECTORS,
     GUIDE_SKIP_SELECTORS,
     PUBLISH_BUTTON_SELECTORS,
-    VIDEO_READY_SELECTORS,
+    VIDEO_FILE_INPUT_SELECTORS,
+    VIDEO_READY_FALLBACK_SELECTORS,
     VIDEO_TAB_SELECTORS,
     VIDEO_TITLE_SELECTORS,
 )
@@ -61,34 +62,94 @@ def _wait_for_any_visible(page: Page, selectors: list[str], timeout_ms: int) -> 
     return False
 
 
+def _any_video_file_input_in_dom(page: Page) -> bool:
+    """file input 常为隐藏元素，不能用 is_visible；只要在 DOM 且 accept 像视频即可。"""
+    for sel in VIDEO_FILE_INPUT_SELECTORS:
+        try:
+            if page.locator(sel).count() > 0:
+                return True
+        except Exception:
+            continue
+    try:
+        inputs = page.locator('input[type="file"]')
+        n = inputs.count()
+        for i in range(n):
+            loc = inputs.nth(i)
+            try:
+                acc = (loc.get_attribute("accept") or "").lower()
+            except Exception:
+                continue
+            if not acc or "video" in acc or ".mp4" in acc or ".mov" in acc:
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _wait_until_video_file_input_in_dom(page: Page, timeout_ms: int) -> bool:
+    deadline = time.monotonic() + timeout_ms / 1000.0
+    while time.monotonic() < deadline:
+        if _any_video_file_input_in_dom(page):
+            return True
+        page.wait_for_timeout(400)
+    return False
+
+
 def _is_video_publish_page(page: Page) -> bool:
-    if _any_visible(
-        page,
-        [
-            'input[type="file"][accept*="video"]',
-            'input[type="file"][accept*=".mp4"]',
-            'input[type="file"][accept*=".mov"]',
-        ],
-        800,
-    ):
-        return True
-    return _any_visible(
-        page,
-        [
-            'text="上传视频"',
-            'text="添加视频"',
-            'text="发布视频"',
-            'text="选择封面"',
-            'text="添加音乐"',
-            'text="填写作品标题"',
-            'button:has-text("上传视频")',
-        ],
-        800,
-    )
+    """仅在已出现视频用 file input 时认为已在发布页（避免 Tab「发布视频」误报）。"""
+    return _any_video_file_input_in_dom(page)
+
+
+def _dismiss_semi_overlays(page: Page) -> None:
+    """关闭 Semi 侧栏遮罩，避免挡住点击。"""
+    for _ in range(4):
+        try:
+            mask = page.locator(".semi-sidesheet-mask").first
+            if mask.count() == 0 or not mask.is_visible(timeout=400):
+                return
+        except Exception:
+            return
+        try:
+            page.keyboard.press("Escape")
+        except Exception:
+            break
+        page.wait_for_timeout(450)
+
+
+def _stabilize_video_upload_panel(page: Page) -> None:
+    """多次尝试：关遮罩、点「发布视频」Tab、点上传区，促使 file input 挂载。"""
+    for _ in range(5):
+        _dismiss_semi_overlays(page)
+        _click_first_available(page, VIDEO_TAB_SELECTORS, 4000)
+        page.wait_for_timeout(600)
+        _click_first_available(page, VIDEO_READY_FALLBACK_SELECTORS, 3000)
+        page.wait_for_timeout(800)
+        if _any_video_file_input_in_dom(page):
+            return
+        _click_first_available(page, GUIDE_SKIP_SELECTORS, 2500)
+        page.wait_for_timeout(1000)
 
 
 def _set_input_files_video(page: Page, video_path: Path) -> bool:
     path_str = str(video_path.resolve())
+    timeout_ms = 60_000
+
+    # 勿用「发布视频」作 XPath 锚点，易与顶部 Tab 混淆
+    for label in ("上传视频", "添加视频"):
+        for depth in (1, 2, 3, 4):
+            xpath = (
+                f'xpath=//*[contains(normalize-space(.), "{label}")]'
+                f"/ancestor::div[{depth}]//input[@type=\"file\"]"
+            )
+            try:
+                loc = page.locator(xpath).first
+                if loc.count() == 0:
+                    continue
+                loc.set_input_files(path_str, timeout=timeout_ms)
+                return True
+            except Exception:
+                continue
+
     inputs = page.locator('input[type="file"]')
     count = inputs.count()
     for i in range(count):
@@ -96,13 +157,13 @@ def _set_input_files_video(page: Page, video_path: Path) -> bool:
         try:
             accept = (loc.get_attribute("accept") or "").lower()
             if not accept or "video" in accept or ".mp4" in accept or ".mov" in accept:
-                loc.set_input_files(path_str)
+                loc.set_input_files(path_str, timeout=timeout_ms)
                 return True
         except Exception:
             continue
     for i in range(count):
         try:
-            inputs.nth(i).set_input_files(path_str)
+            inputs.nth(i).set_input_files(path_str, timeout=timeout_ms)
             return True
         except Exception:
             continue
@@ -185,26 +246,23 @@ def open_video_publish_page(page: Page) -> None:
     _click_first_available(page, DRAFT_DISMISS_SELECTORS, 3000)
     page.wait_for_timeout(500)
 
-    clicked = False
     for _ in range(3):
         if _click_first_available(page, VIDEO_TAB_SELECTORS, 8000):
-            clicked = True
             break
         page.wait_for_timeout(1500)
 
-    if not clicked:
-        if not _wait_for_any_visible(page, VIDEO_READY_SELECTORS, UPLOAD_PAGE_READY_TIMEOUT_MS):
-            _click_first_available(page, GUIDE_SKIP_SELECTORS, 5000)
-            page.wait_for_timeout(2000)
-            if not _wait_for_any_visible(page, VIDEO_READY_SELECTORS, 15_000):
-                raise RuntimeError("视频发布页未就绪（找不到上传控件）")
-    else:
-        page.wait_for_timeout(800)
-        if not _wait_for_any_visible(page, VIDEO_READY_SELECTORS, UPLOAD_PAGE_READY_TIMEOUT_MS):
-            _click_first_available(page, GUIDE_SKIP_SELECTORS, 5000)
-            page.wait_for_timeout(2000)
-            if not _wait_for_any_visible(page, VIDEO_READY_SELECTORS, 15_000):
-                raise RuntimeError("视频发布页未就绪")
+    page.wait_for_timeout(1000)
+
+    if not _wait_until_video_file_input_in_dom(page, UPLOAD_PAGE_READY_TIMEOUT_MS):
+        _stabilize_video_upload_panel(page)
+
+    if not _wait_until_video_file_input_in_dom(page, 20_000):
+        _click_first_available(page, GUIDE_SKIP_SELECTORS, 5000)
+        page.wait_for_timeout(2000)
+        _stabilize_video_upload_panel(page)
+
+    if not _wait_until_video_file_input_in_dom(page, UPLOAD_PAGE_READY_TIMEOUT_MS):
+        raise RuntimeError("视频发布页未就绪（DOM 内无视频 file input，请确认已切到「发布视频」）")
 
 
 def publish_video(
