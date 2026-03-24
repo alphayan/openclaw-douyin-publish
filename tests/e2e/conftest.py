@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -85,7 +86,7 @@ def douyin_e2e_session() -> dict:
             if not check_login(context, page, navigate=True):
                 pytest.fail(
                     "未登录。请先对 DOUYIN_E2E_PROFILE_DIR 执行: "
-                    f"python -m douyin_publisher.cli login --profile {profile}"
+                    f"{sys.executable} -m douyin_publisher.cli login --profile {profile}"
                 )
         else:
             open_creator_for_login(page)

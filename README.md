@@ -29,14 +29,19 @@ playwright install chromium
 
 ## 命令
 
+**说明：** macOS 上常只有 `python3`、没有 `python`。请用下面 **`python3`**，或先 `source .venv/bin/activate` 再用 `python -m ...`。
+
 ```bash
-# 方式一
-python -m douyin_publisher.cli login
-python -m douyin_publisher.cli check-login
-python -m douyin_publisher.cli publish-video \
+# 方式一（推荐写死 python3，避免 command not found）
+python3 -m douyin_publisher.cli login
+python3 -m douyin_publisher.cli check-login
+python3 -m douyin_publisher.cli publish-video \
   --video "/绝对路径/video.mp4" \
   --title "标题" \
   --description "简介"
+
+# 或使用 venv 里的解释器（不依赖 PATH）
+./.venv/bin/python -m douyin_publisher.cli publish-video --video "..." --title "..." --description "..."
 
 # 方式二（安装后 entry point）
 douyin-publish-py login

@@ -68,7 +68,10 @@ def _cmd_publish_video(args: argparse.Namespace) -> int:
     with persistent_browser(prof) as (_pw, context):
         page = get_or_create_page(context)
         if not check_login(context, page, navigate=True):
-            print("未登录，请先运行: python -m douyin_publisher.cli login", file=sys.stderr)
+            print(
+                f"未登录，请先运行: {sys.executable} -m douyin_publisher.cli login",
+                file=sys.stderr,
+            )
             return 1
 
         try:

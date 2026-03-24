@@ -11,7 +11,7 @@ import pytest
 
 @pytest.mark.e2e_douyin
 def test_e2e_cli_check_login_smoke() -> None:
-    """Requires logged-in profile; validates `python -m douyin_publisher.cli check-login`."""
+    """Requires logged-in profile; validates ``sys.executable -m douyin_publisher.cli check-login``."""
     profile = os.environ["DOUYIN_E2E_PROFILE_DIR"]
     env = {**os.environ, "DOUYIN_PY_NO_PAUSE": "1"}
     r = subprocess.run(
