@@ -119,6 +119,14 @@ DOUYIN_E2E=1 DOUYIN_PY_NO_PAUSE=1 \
   pytest tests/e2e -m e2e_douyin -v
 ```
 
+## 调试（CDP 已开时）
+
+采集当前页含「发布」的 `button` / `[role=button]`（用于改选择器）：
+
+```bash
+DOUYIN_PY_CDP_PORT=7222 python3 scripts/inspect_publish_ui.py --goto-upload --wait-ms 15000 --all-short-buttons
+```
+
 ## 说明
 
 - 抖音页面与选择器可能改版，失败时请先看浏览器当前页状态。

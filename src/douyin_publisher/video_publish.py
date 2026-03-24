@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 
-from playwright.sync_api import Page
+from playwright.sync_api import Locator, Page
 
 from douyin_publisher.config import (
     CONTENT_UPLOAD_URL,
@@ -321,9 +322,18 @@ def _click_publish_with_confirm(page: Page) -> None:
         raise RuntimeError("已点击发布，但未检测到完成信号（请人工确认页面状态）")
 
 
-def _try_click_selector_bottom_prefer(page: Page, sel: str, max_n: int = 16) -> bool:
-    """同一选择器命中多个时，优先点视觉上最靠下的（主发布区多在底部）。"""
-    loc = page.locator(sel)
+def _skip_publish_misclick(inner: str) -> bool:
+    """:has-text('发布') 会子串匹配「高清发布」等，点击前排除。"""
+    t = "".join((inner or "").split())
+    if "高清" in t:
+        return True
+    if t in ("发布视频", "发布图文", "发布文章", "发布全景视频", "高清发布"):
+        return True
+    return False
+
+
+def _try_click_locator_bottom_prefer(loc: Locator, max_n: int = 16) -> bool:
+    """对已有 Locator（如 filter 后的）按垂直位置选最靠下的可点元素。"""
     try:
         n = min(loc.count(), max_n)
     except Exception:
@@ -336,6 +346,9 @@ def _try_click_selector_bottom_prefer(page: Page, sel: str, max_n: int = 16) -> 
             if not cand.is_visible(timeout=900):
                 continue
             if not cand.is_enabled():
+                continue
+            raw = cand.inner_text(timeout=500) or ""
+            if _skip_publish_misclick(raw):
                 continue
             box = cand.bounding_box()
             if not box:
@@ -366,6 +379,32 @@ def _try_click_selector_bottom_prefer(page: Page, sel: str, max_n: int = 16) -> 
     return False
 
 
+def _try_click_selector_bottom_prefer(page: Page, sel: str, max_n: int = 16) -> bool:
+    """同一选择器命中多个时，优先点视觉上最靠下的（主发布区多在底部）。"""
+    return _try_click_locator_bottom_prefer(page.locator(sel), max_n=max_n)
+
+
+def _click_douyin_master_exact_publish(page: Page) -> bool:
+    """
+    抖音创作者 micro 前端：主色主按钮 class 含 douyin-creator-master-button-primary，
+    最终发布常为文案恰好「发布」（与侧栏「高清发布」区分）。
+    """
+    exact = re.compile(r"^\s*发布\s*$")
+    for pat in (
+        "button.douyin-creator-master-button-primary",
+        "button[class*='douyin-creator-master-button-primary']",
+        "button[class*='douyin-creator-master-button']",
+    ):
+        loc = page.locator(pat).filter(has_text=exact)
+        if _try_click_locator_bottom_prefer(loc, max_n=12):
+            return True
+    for pat in ("button.semi-button-primary", "button[class*='semi-button-primary']"):
+        loc = page.locator(pat).filter(has_text=exact)
+        if _try_click_locator_bottom_prefer(loc, max_n=12):
+            return True
+    return False
+
+
 def _click_bottom_most_exact_publish(page: Page) -> bool:
     """兜底：所有可见 button 中文案去空白后恰好为「发布」的，取最靠下的再点。"""
     loc = page.locator("button:has-text('发布')")
@@ -383,6 +422,8 @@ def _click_bottom_most_exact_publish(page: Page) -> bool:
             if not cand.is_enabled():
                 continue
             raw = cand.inner_text(timeout=600) or ""
+            if _skip_publish_misclick(raw):
+                continue
             compact = "".join(raw.split())
             if compact != "发布":
                 continue
@@ -414,12 +455,20 @@ def _click_bottom_most_exact_publish(page: Page) -> bool:
 
 
 def _click_publish_candidate(page: Page) -> bool:
+    if _click_douyin_master_exact_publish(page):
+        return True
     for sel in PUBLISH_PRIORITY_SELECTORS:
         if _try_click_selector_bottom_prefer(page, sel):
             return True
     if _click_bottom_most_exact_publish(page):
         return True
-    return _try_click_selector_bottom_prefer(page, 'button:has-text("发布")', max_n=24)
+    exact = re.compile(r"^\s*发布\s*$")
+    if _try_click_locator_bottom_prefer(
+        page.locator("button").filter(has_text=exact),
+        max_n=32,
+    ):
+        return True
+    return False
 
 
 def _wait_publish_signal(page: Page, timeout_ms: int) -> bool:
