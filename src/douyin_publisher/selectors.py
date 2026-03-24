@@ -77,6 +77,7 @@ LOGGED_OUT_SELECTORS = [
 ]
 
 # Publish button candidates (auto-publish) — 由具体到泛化；勿把裸「发布」放最前，易点到 Tab/侧栏
+# 编辑页底部条见 video_publish._click_post_editor_bar_exact_publish（class 含 fixed-/primary-）
 PUBLISH_PRIORITY_SELECTORS = [
     'button:has-text("确认发布")',
     'button:has-text("发布作品")',

@@ -384,6 +384,23 @@ def _try_click_selector_bottom_prefer(page: Page, sel: str, max_n: int = 16) -> 
     return _try_click_locator_bottom_prefer(page.locator(sel), max_n=max_n)
 
 
+def _click_post_editor_bar_exact_publish(page: Page) -> bool:
+    """
+    视频发布编辑页（如 /content/post/video）：底部固定条「发布」。
+    CDP 实测 class 含 ``button-*``、``primary-*``、``fixed-*``（CSS Modules 哈希会变，用子串）。
+    """
+    exact = re.compile(r"^\s*发布\s*$")
+    for pat in (
+        'button[class*="fixed-"]',
+        'button[class*="primary-"][class*="fixed-"]',
+        'button[class*="button-"][class*="primary-"][class*="fixed-"]',
+    ):
+        loc = page.locator(pat).filter(has_text=exact)
+        if _try_click_locator_bottom_prefer(loc, max_n=10):
+            return True
+    return False
+
+
 def _click_douyin_master_exact_publish(page: Page) -> bool:
     """
     抖音创作者 micro 前端：主色主按钮 class 含 douyin-creator-master-button-primary，
@@ -455,6 +472,8 @@ def _click_bottom_most_exact_publish(page: Page) -> bool:
 
 
 def _click_publish_candidate(page: Page) -> bool:
+    if _click_post_editor_bar_exact_publish(page):
+        return True
     if _click_douyin_master_exact_publish(page):
         return True
     for sel in PUBLISH_PRIORITY_SELECTORS:
