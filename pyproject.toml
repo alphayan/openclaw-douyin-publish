@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "douyin-publisher-py"
+version = "0.1.0"
+description = "Minimal Douyin creator video publish CLI (Python + Playwright)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "playwright>=1.40.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0"]
+
+[project.scripts]
+douyin-publish-py = "douyin_publisher.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = [
+    "browser: 启动真实 Chromium（需已执行 playwright install chromium）",
+    "e2e_douyin: 真实抖音创作者站 E2E（需 DOUYIN_E2E=1 等，见 README）",
+]

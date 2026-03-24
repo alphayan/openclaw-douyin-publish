@@ -1,0 +1,77 @@
+"""CLI argument parsing and exit codes (no browser)."""
+
+from __future__ import annotations
+
+from unittest.mock import patch
+
+from douyin_publisher.cli import build_parser, main
+
+
+def test_parser_login_defaults() -> None:
+    p = build_parser()
+    args = p.parse_args(["login"])
+    assert args.command == "login"
+    assert args.timeout > 0
+    assert args.interval > 0
+
+
+def test_parser_login_timeout() -> None:
+    args = build_parser().parse_args(["login", "--timeout", "42", "--interval", "3"])
+    assert args.timeout == 42
+    assert args.interval == 3
+
+
+def test_publish_video_fill_only_default() -> None:
+    args = build_parser().parse_args(
+        ["publish-video", "--video", "/tmp/a.mp4", "--title", "标题", "--description", "简介"],
+    )
+    assert args.auto_publish is False
+
+
+def test_publish_video_auto_publish() -> None:
+    args = build_parser().parse_args(
+        [
+            "publish-video",
+            "--video",
+            "/tmp/a.mp4",
+            "--title",
+            "标题",
+            "--description",
+            "简介",
+            "--auto-publish",
+        ],
+    )
+    assert args.auto_publish is True
+
+
+def test_main_rejects_fill_and_auto() -> None:
+    code = main(
+        [
+            "publish-video",
+            "--video",
+            "x.mp4",
+            "--title",
+            "t",
+            "--description",
+            "d",
+            "--fill-only",
+            "--auto-publish",
+        ],
+    )
+    assert code == 2
+
+
+def test_check_login_subcommand() -> None:
+    args = build_parser().parse_args(["check-login"])
+    assert args.command == "check-login"
+
+
+def test_main_login_no_fill_only_attribute_error() -> None:
+    """login 子命令的 namespace 无 fill_only/auto_publish，main 不得因此抛 AttributeError。"""
+    with patch("douyin_publisher.cli._cmd_login", return_value=0):
+        assert main(["login"]) == 0
+
+
+def test_main_check_login_no_fill_only_attribute_error() -> None:
+    with patch("douyin_publisher.cli._cmd_check_login", return_value=0):
+        assert main(["check-login"]) == 0
