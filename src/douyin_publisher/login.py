@@ -8,6 +8,7 @@ from typing import Iterable
 from playwright.sync_api import BrowserContext, Page
 
 from douyin_publisher.config import CREATOR_HOME_URL, DEFAULT_LOGIN_WAIT_TIMEOUT_SEC, DEFAULT_POLL_INTERVAL_SEC
+from douyin_publisher.humanize import human_wait
 from douyin_publisher.selectors import LOGGED_IN_SELECTORS, LOGGED_OUT_SELECTORS
 
 
@@ -112,17 +113,28 @@ def detect_logged_in(context: BrowserContext, page: Page | None = None) -> bool:
     return False
 
 
-def check_login(context: BrowserContext, page: Page, *, navigate: bool = True) -> bool:
-    """Open creator home (optional) and return whether logged in."""
+def check_login(
+    context: BrowserContext,
+    page: Page,
+    *,
+    navigate: bool = True,
+    landing_url: str | None = None,
+) -> bool:
+    """打开创作者站点某页（可选）并判断是否已登录。
+
+    landing_url：navigate=True 时首次 goto 的地址，默认首页。发布视频流程可传
+    CONTENT_UPLOAD_URL，与上传页入口合并为一次导航，避免先 home 再 upload 重复刷首页。
+    """
     if navigate:
-        page.goto(CREATOR_HOME_URL, wait_until="domcontentloaded", timeout=60_000)
-        page.wait_for_timeout(1500)
+        target = (landing_url or "").strip() or CREATOR_HOME_URL
+        page.goto(target, wait_until="domcontentloaded", timeout=60_000)
+        human_wait(page, 1500, spread=0.28)
         try:
             page.wait_for_load_state("networkidle", timeout=20_000)
         except Exception:
             pass
     else:
-        page.wait_for_timeout(500)
+        human_wait(page, 500, spread=0.35)
     return detect_logged_in(context, page)
 
 
@@ -151,4 +163,4 @@ def wait_for_login(
 def open_creator_for_login(page: Page) -> None:
     """Navigate to creator home for manual QR login."""
     page.goto(CREATOR_HOME_URL, wait_until="domcontentloaded", timeout=60_000)
-    page.wait_for_timeout(1000)
+    human_wait(page, 1000, spread=0.3)

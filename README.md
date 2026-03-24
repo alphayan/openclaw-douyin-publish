@@ -1,8 +1,10 @@
 # douyin-publisher-py
 
+**OpenClaw / Agent 调用说明**：见仓库根目录 [`SKILL.md`](SKILL.md)。
+
 基于 **Python + Playwright** 的最小抖音创作者中心工具：仅支持 **登录** 与 **发布视频**（填表默认不点最终发布，可选自动发布）。
 
-**默认**连接本机 **Chrome 远程调试 `127.0.0.1:7222`**（与 Node 版 `douyin-publisher` / `npm run launch-chrome` 一致）：若 7222 已在监听则直接接入；否则自动拉起 Chrome（`--user-data-dir` 默认 `~/.douyin/chrome-profile`）。若要用旧行为（Playwright 自起 Chromium + `~/.douyin-py/profile`），请加 **`--legacy-profile`**。
+**默认**连接本机 **Chrome 远程调试 `127.0.0.1:7222`**（本仓库约定抖音专用 Chrome 使用该端口）：若 7222 已在监听则直接接入；否则自动拉起 Chrome（`--user-data-dir` 默认 `~/.douyin/chrome-profile`）。若要用旧行为（Playwright 自起 Chromium + `~/.douyin-py/profile`），请加 **`--legacy-profile`**。
 
 ## 环境要求
 
@@ -33,6 +35,8 @@ playwright install chromium
 
 全局参数须写在子命令**前**，例如：`python3 -m douyin_publisher.cli --cdp-port 7222 check-login`。
 
+`publish-video` 校验登录时**直接进入** [`https://creator.douyin.com/creator-micro/content/upload`](https://creator.douyin.com/creator-micro/content/upload)，不再先刷两遍 [`…/creator-micro/home`](https://creator.douyin.com/creator-micro/home) 再进上传页（`check-login` 仍走首页）。
+
 ```bash
 # 默认：CDP 7222（先检测端口，未监听则自动起 Chrome + ~/.douyin/chrome-profile）
 python3 -m douyin_publisher.cli check-login
@@ -57,6 +61,7 @@ douyin-publish-py check-login
 - `login`：打开创作者中心，在浏览器内扫码/登录；**CDP 模式**下登录态在 Chrome 的 user-data-dir（默认 `~/.douyin/chrome-profile`）。
 - `check-login`：检测当前浏览器会话是否已登录创作者（进程退出码 0/1）。
 - `publish-video`：进入上传页、上传视频、填写标题与简介。  
+  - **简介**：提交前会**自动去掉所有 `#话题`**（只保留正文，避免误填话题与联想层挡按钮）；删光后若为空会报错。  
   - **默认**：仅填表，不点「发布」（便于等大文件传完再人工确认）。  
   - **`--auto-publish`**：填完后尝试自动点击发布并处理常见确认弹窗。
 
@@ -71,6 +76,36 @@ douyin-publish-py check-login
 | `DOUYIN_PY_LOGIN_TIMEOUT` | `login` 默认等待超时秒数（默认 300） |
 | `DOUYIN_PY_LOGIN_INTERVAL` | 登录轮询间隔秒数（默认 5） |
 | `DOUYIN_PY_NO_PAUSE` | 非空时多数场景不等待 `input()`；**`publish-video` 默认仅填表时仍会等待 Enter**，避免未点发布就关浏览器 |
+| `DOUYIN_PY_HUMAN_MODE` | 默认 `on`：点击/轮询/打字带随机抖动，降低固定节拍特征；设为 `off` / `fast` 可关闭（**测试已默认 off**） |
+| `DOUYIN_PY_MANAGE_URL` | 作品管理页 URL（默认 `https://creator.douyin.com/creator-micro/content/manage`） |
+| `DOUYIN_MANAGE_VERIFY` | 设为 `0` / `false` / `off` / `skip` 时，**跳过** `--auto-publish` 之后的作品管理 Tab 核对（默认开启） |
+| `DOUYIN_MANAGE_VERIFY_POLL_MIN_SEC` / `DOUYIN_MANAGE_VERIFY_POLL_MAX_SEC` | 两轮完整核对之间的随机等待秒数区间（默认 `5`～`22`） |
+
+自动化无法保证不被平台风控；拟人化仅为降低脚本痕迹，请遵守各站用户协议与频率限制。
+
+### 发布后作品管理核对（已发布 / 审核中 / 未通过）
+
+`--auto-publish` 成功后**默认**在最多 **300 秒**内（`--verify-manage-wait-sec` 可改）**立即开始**作品管理核对：反复 **goto 管理页** 并依次切换 Tab **已发布 → 审核中 → 未通过**（终态优先）；若未命中，按随机间隔（默认约 5～22 秒，见上表环境变量）再查，直到命中或超时。不需再传 `--verify-manage`；不要此步骤时设 **`DOUYIN_MANAGE_VERIFY=0`**。
+
+```bash
+DOUYIN_PY_NO_PAUSE=1 ./.venv/bin/python -m douyin_publisher.cli publish-video \
+  --video "/绝对路径/video.mp4" --title "标题" --description "简介" \
+  --auto-publish --verify-manage-wait-sec 300
+```
+
+- 各 Tab **仅在该 Tab 点击成功后才**在列表中匹配（避免停留在默认 Tab 误报）。
+- **终态优先**：已过审上线则不会再判成「仅审核中」；在可见列表中用标题**前约 20 字**做子串匹配。
+- **语义（对齐快手）**：时间窗口内若在「**审核中**」找到，**不立即结束**，继续随机间隔轮询，直到出现在「**已发布**」（`publish_ok`）、「**未通过**」（失败），或**窗口耗尽**且曾出现过「审核中」→ `pending_timeout`（退出码仍为 `0`，与快手 `pending_timeout` 一致）。仅「未通过」或全程未找到 → 退出码 `1`。
+- **`--verify-manage-wait-sec` > 0** 时上述成立；**`--wait-sec 0` / 只查一轮**时仍可直接得到「审核中」→ `submit_ok`。
+- 标准输出会多一行 **`DOUYIN_VERIFY_NOTIFY=…`**：`publish_ok` | `submit_ok` | `pending_timeout` | `review_failed` | `not_found`。
+
+仅核对、不重新发布（例如你已在浏览器里点过发布）：
+
+```bash
+./.venv/bin/python -m douyin_publisher.cli verify-work --title "标题" --wait-sec 300
+# 只查一轮（不进时间窗口轮询）：
+./.venv/bin/python -m douyin_publisher.cli verify-work --title "标题" --wait-sec 0
+```
 
 ## 测试
 

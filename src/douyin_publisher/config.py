@@ -32,6 +32,11 @@ def cdp_port_from_env() -> int:
 
 CREATOR_HOME_URL = "https://creator.douyin.com/creator-micro/home"
 CONTENT_UPLOAD_URL = "https://creator.douyin.com/creator-micro/content/upload"
+# 作品管理（视频列表；Tab：全部作品 / 已发布 / 审核中 / 未通过）
+CONTENT_MANAGE_URL = os.environ.get(
+    "DOUYIN_PY_MANAGE_URL",
+    "https://creator.douyin.com/creator-micro/content/manage",
+).strip() or "https://creator.douyin.com/creator-micro/content/manage"
 
 # Timeouts (ms)
 DEFAULT_LOGIN_WAIT_TIMEOUT_SEC = int(os.environ.get("DOUYIN_PY_LOGIN_TIMEOUT", "300"))

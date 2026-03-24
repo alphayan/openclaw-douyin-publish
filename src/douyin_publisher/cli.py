@@ -11,6 +11,7 @@ from pathlib import Path
 
 from douyin_publisher.browser import cdp_browser, get_or_create_page, persistent_browser
 from douyin_publisher.config import (
+    CONTENT_UPLOAD_URL,
     DEFAULT_LOGIN_WAIT_TIMEOUT_SEC,
     DEFAULT_POLL_INTERVAL_SEC,
     cdp_port_from_env,
@@ -19,6 +20,12 @@ from douyin_publisher.config import (
 )
 from douyin_publisher.login import check_login, open_creator_for_login, wait_for_login
 from douyin_publisher.video_publish import publish_video
+from douyin_publisher.works_manage import (
+    WorkManageStatus,
+    manage_verify_disabled,
+    print_verify_outcome,
+    verify_after_publish_wait,
+)
 
 
 @contextmanager
@@ -48,7 +55,7 @@ def _pause_before_close(
     *,
     honor_no_pause: bool = True,
 ) -> None:
-    """honor_no_pause=False：即使设置了 DOUYIN_PY_NO_PAUSE 也会等待（用于填表后需人工点发布）。"""
+    """honor_no_pause=True 且设置 DOUYIN_PY_NO_PAUSE 时跳过等待（OpenClaw 非交互）。"""
     if honor_no_pause and os.environ.get("DOUYIN_PY_NO_PAUSE"):
         return
     try:
@@ -78,6 +85,34 @@ def _cmd_login(args: argparse.Namespace) -> int:
         return 1
 
 
+def _cmd_verify_work(args: argparse.Namespace) -> int:
+    """仅执行：在时间窗口内轮询作品管理 Tab 查标题。"""
+    prefer_cdp = not getattr(args, "legacy_profile", False)
+    with _cli_browser(args) as (_pw, context):
+        page = get_or_create_page(context, prefer_creator_host=prefer_cdp)
+        if not check_login(context, page, navigate=True):
+            print(
+                f"未登录，请先 login。\n  {sys.executable} -m douyin_publisher.cli login",
+                file=sys.stderr,
+            )
+            return 1
+        w = max(0, int(getattr(args, "wait_sec", 0)))
+        if w:
+            print(
+                f"作品管理核对：最长 {w} 秒内随机间隔进入管理页，按 Tab「已发布 → 审核中 → 未通过」观察（终态优先）…",
+                flush=True,
+            )
+        else:
+            print("作品管理核对：立即进入管理页并按 Tab 查标题…", flush=True)
+        st = verify_after_publish_wait(page, args.title, wait_sec=w)
+        print_verify_outcome(st)
+        if st == WorkManageStatus.REJECTED:
+            return 1
+        if st == WorkManageStatus.NOT_FOUND:
+            return 1
+        return 0
+
+
 def _cmd_check_login(args: argparse.Namespace) -> int:
     prefer_cdp = not getattr(args, "legacy_profile", False)
     with _cli_browser(args) as (_pw, context):
@@ -98,7 +133,7 @@ def _cmd_publish_video(args: argparse.Namespace) -> int:
 
     with _cli_browser(args) as (_pw, context):
         page = get_or_create_page(context, prefer_creator_host=prefer_cdp)
-        if not check_login(context, page, navigate=True):
+        if not check_login(context, page, navigate=True, landing_url=CONTENT_UPLOAD_URL):
             print(
                 f"未登录，请先运行（与本次相同的全局参数，如 --legacy-profile / --cdp-port）:\n"
                 f"  {sys.executable} -m douyin_publisher.cli login",
@@ -123,10 +158,26 @@ def _cmd_publish_video(args: argparse.Namespace) -> int:
             print("已上传并填写标题/简介，请在浏览器中确认后手动发布。")
             _pause_before_close(
                 "上传与填表已完成：请在浏览器中点「发布」；完成后按 Enter 关闭浏览器…",
-                honor_no_pause=False,
+                honor_no_pause=True,
             )
         else:
             print("已尝试自动发布，请在创作者后台确认状态。")
+            if not manage_verify_disabled():
+                w = max(0, int(getattr(args, "verify_manage_wait_sec", 300)))
+                print(
+                    f"作品管理核对：最长 {w} 秒内随机间隔进入管理页，按 Tab「已发布 → 审核中 → 未通过」观察（终态优先）…",
+                    flush=True,
+                )
+                st = verify_after_publish_wait(page, args.title, wait_sec=w)
+                print_verify_outcome(st)
+                if st == WorkManageStatus.REJECTED:
+                    print("退出码 1：审核失败（review_failed）。", file=sys.stderr)
+                    _pause_before_close()
+                    return 1
+                if st == WorkManageStatus.NOT_FOUND:
+                    print("退出码 1：未找到条目（not_found）。", file=sys.stderr)
+                    _pause_before_close()
+                    return 1
             _pause_before_close()
         return 0
 
@@ -188,7 +239,33 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="显式仅填表（与默认行为相同；与 --auto-publish 互斥）",
     )
+    p_pub.add_argument(
+        "--verify-manage",
+        action="store_true",
+        help="已默认随 --auto-publish 启用作品管理 Tab 核对，此开关可省略；设 DOUYIN_MANAGE_VERIFY=0 可跳过",
+    )
+    p_pub.add_argument(
+        "--verify-manage-wait-sec",
+        type=int,
+        default=300,
+        metavar="SEC",
+        help="作品管理核对最长秒数（默认 300），期内立即首轮后随机间隔反复进入管理页观察；跳过请设 DOUYIN_MANAGE_VERIFY=0",
+    )
     p_pub.set_defaults(_handler=_cmd_publish_video)
+
+    p_verify = sub.add_parser(
+        "verify-work",
+        help="在时间窗口内反复打开作品管理，按标题在「已发布→审核中→未通过」中查找（手动发布后再验）",
+    )
+    p_verify.add_argument("--title", required=True, help="与发布时一致的标题（取前约 20 字匹配列表）")
+    p_verify.add_argument(
+        "--wait-sec",
+        type=int,
+        default=300,
+        metavar="SEC",
+        help="核对最长秒数（默认 300）：立即首轮，未命中则随机间隔再查；0 表示只查一轮",
+    )
+    p_verify.set_defaults(_handler=_cmd_verify_work)
 
     return p
 
@@ -203,6 +280,11 @@ def main(argv: list[str] | None = None) -> int:
     ):
         print("不能同时使用 --fill-only 与 --auto-publish", file=sys.stderr)
         return 2
+
+    if args.command == "publish-video" and getattr(args, "verify_manage", False):
+        if not getattr(args, "auto_publish", False):
+            print("--verify-manage 必须配合 --auto-publish", file=sys.stderr)
+            return 2
 
     handler = getattr(args, "_handler", None)
     if handler is None:

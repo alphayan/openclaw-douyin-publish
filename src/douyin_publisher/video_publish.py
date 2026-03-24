@@ -10,10 +10,18 @@ from playwright.sync_api import Locator, Page
 
 from douyin_publisher.config import (
     CONTENT_UPLOAD_URL,
-    CREATOR_HOME_URL,
     PUBLISH_RESULT_TIMEOUT_MS,
     TITLE_WAIT_TIMEOUT_MS,
     UPLOAD_PAGE_READY_TIMEOUT_MS,
+)
+from douyin_publisher.humanize import (
+    before_click_pause,
+    human_poll_wait,
+    human_wait,
+    maybe_think_pause,
+    typing_between_chunk_ms,
+    typing_char_delay_ms,
+    typing_chunk_chars,
 )
 from douyin_publisher.selectors import (
     CONFIRM_DIALOG_SELECTORS,
@@ -28,6 +36,26 @@ from douyin_publisher.selectors import (
     VIDEO_TITLE_SELECTORS,
 )
 
+# 简介同步与冷却上限（拟人化抖动见 humanize 模块）
+_DESC_DOM_SYNC_TIMEOUT_MS = 48_000
+_DESC_POST_SYNC_COOLDOWN_CAP_MS = 3600
+
+
+def strip_hashtags_from_description(text: str) -> str:
+    """去掉简介中的 #话题，只保留正文，避免 AI 误填话题及站内话题联想挡发布按钮。
+
+    规则：删除半角/全角 ``#`` 后可选空白再接话题词（字母数字下划线、中文、点、连字符）。
+    """
+    t = (text or "").replace("\uff03", "#")
+    t = re.sub(r"#[ \t]*[\w\u4e00-\u9fff.-]+", "", t)
+    t = re.sub(r"(?m)\s*#\s*$", "", t)
+    t = re.sub(r"\n{3,}", "\n\n", t)
+    lines = []
+    for ln in t.splitlines():
+        ln = re.sub(r" {2,}", " ", ln.rstrip())
+        lines.append(ln)
+    return "\n".join(lines).strip()
+
 
 def _click_first_available(page: Page, selectors: list[str], timeout_ms: int = 5000) -> bool:
     for sel in selectors:
@@ -35,6 +63,7 @@ def _click_first_available(page: Page, selectors: list[str], timeout_ms: int = 5
             root = page.locator(sel)
             if root.count() == 0:
                 continue
+            before_click_pause(page)
             root.first.click(timeout=timeout_ms)
             return True
         except Exception:
@@ -60,7 +89,7 @@ def _wait_for_any_visible(page: Page, selectors: list[str], timeout_ms: int) -> 
     while time.monotonic() < deadline:
         if _any_visible(page, selectors, 400):
             return True
-        page.wait_for_timeout(400)
+        human_poll_wait(page, 400)
     return False
 
 
@@ -93,7 +122,7 @@ def _wait_until_video_file_input_in_dom(page: Page, timeout_ms: int) -> bool:
     while time.monotonic() < deadline:
         if _any_video_file_input_in_dom(page):
             return True
-        page.wait_for_timeout(400)
+        human_poll_wait(page, 400)
     return False
 
 
@@ -115,7 +144,28 @@ def _dismiss_semi_overlays(page: Page) -> None:
             page.keyboard.press("Escape")
         except Exception:
             break
-        page.wait_for_timeout(450)
+        human_wait(page, 450, spread=0.35)
+
+
+def _dismiss_topic_hashtag_popover(page: Page) -> None:
+    """多个 # 话题输入后常弹出 Semi 联想列表，盖住底部「发布」；Escape + 失焦收起。"""
+    for _ in range(4):
+        try:
+            page.keyboard.press("Escape")
+        except Exception:
+            break
+        human_wait(page, 240, spread=0.32)
+    _dismiss_semi_overlays(page)
+    try:
+        page.locator("body").click(position={"x": 32, "y": 120}, timeout=2000)
+    except Exception:
+        pass
+    human_wait(page, 220, spread=0.35)
+    try:
+        page.keyboard.press("Escape")
+    except Exception:
+        pass
+    human_wait(page, 180, spread=0.38)
 
 
 def _stabilize_video_upload_panel(page: Page) -> None:
@@ -123,13 +173,13 @@ def _stabilize_video_upload_panel(page: Page) -> None:
     for _ in range(5):
         _dismiss_semi_overlays(page)
         _click_first_available(page, VIDEO_TAB_SELECTORS, 4000)
-        page.wait_for_timeout(600)
+        human_wait(page, 600, spread=0.35)
         _click_first_available(page, VIDEO_READY_FALLBACK_SELECTORS, 3000)
-        page.wait_for_timeout(800)
+        human_wait(page, 800, spread=0.32)
         if _any_video_file_input_in_dom(page):
             return
         _click_first_available(page, GUIDE_SKIP_SELECTORS, 2500)
-        page.wait_for_timeout(1000)
+        human_wait(page, 1000, spread=0.28)
 
 
 def _set_input_files_video(page: Page, video_path: Path) -> bool:
@@ -180,26 +230,154 @@ def _fill_input_or_textarea(page: Page, selectors: list[str], value: str) -> boo
                 continue
             loc = root.first
             loc.wait_for(state="visible", timeout=5000)
+            before_click_pause(page)
             loc.click(timeout=3000, force=True)
+            human_wait(page, 160, spread=0.42)
             loc.fill(value, timeout=5000, force=True)
+            human_wait(page, 120, spread=0.4)
             return True
         except Exception:
             continue
     return False
 
 
+def _norm_compact(s: str) -> str:
+    return "".join((s or "").split())
+
+
+def _description_dom_matches_expected(got_raw: str, expected: str) -> bool:
+    """简介是否已大致写入 DOM（去空白比较，容忍站点微调空格/换行）。"""
+    exp = _norm_compact(expected)
+    got = _norm_compact(got_raw or "")
+    if not exp:
+        return True
+    if not got:
+        return False
+    if exp in got:
+        return True
+    if got in exp and len(got) >= len(exp) * 0.92:
+        return True
+    head = min(28, len(exp))
+    if head and exp[:head] not in got:
+        return False
+    return len(got) >= max(head, int(len(exp) * 0.84))
+
+
+def _first_visible_description_locator(page: Page) -> Locator | None:
+    for sel in DESCRIPTION_SELECTORS:
+        try:
+            root = page.locator(sel)
+            if root.count() == 0:
+                continue
+            loc = root.first
+            if loc.is_visible(timeout=600):
+                return loc
+        except Exception:
+            continue
+    return None
+
+
+def _read_description_text_from_locator(loc: Locator) -> str:
+    try:
+        return str(
+            loc.evaluate(
+                "el => (el.innerText || el.textContent || el.value || '').trim()",
+            )
+            or "",
+        )
+    except Exception:
+        return ""
+
+
+def _wait_description_synced_to_dom(page: Page, expected: str, timeout_ms: int) -> bool:
+    deadline = time.monotonic() + timeout_ms / 1000.0
+    while time.monotonic() < deadline:
+        loc = _first_visible_description_locator(page)
+        if loc is not None:
+            got = _read_description_text_from_locator(loc)
+            if _description_dom_matches_expected(got, expected):
+                return True
+        human_poll_wait(page, 420)
+    return False
+
+
+def _human_blur_description(page: Page) -> None:
+    """失焦促使 React 等提交 state，并模拟人手切回标题区。"""
+    loc = _first_visible_description_locator(page)
+    if loc is not None:
+        try:
+            loc.press("Tab")
+        except Exception:
+            try:
+                loc.evaluate("el => { el.blur(); }")
+            except Exception:
+                pass
+    human_wait(page, 380, spread=0.32)
+    for sel in VIDEO_TITLE_SELECTORS:
+        try:
+            root = page.locator(sel)
+            if root.count() == 0:
+                continue
+            tloc = root.first
+            if tloc.is_visible(timeout=800):
+                before_click_pause(page)
+                tloc.click(timeout=3000, force=True)
+                human_wait(page, 280, spread=0.35)
+                return
+        except Exception:
+            continue
+    try:
+        before_click_pause(page)
+        page.locator("body").click(position={"x": 24, "y": 160}, timeout=2500)
+    except Exception:
+        pass
+    human_wait(page, 200, spread=0.4)
+
+
+def _human_settle_after_description(page: Page, desc_s: str) -> None:
+    """简介填完后：失焦 → 轮询 DOM 已同步 → 再静候，避免未输完就点发布。"""
+    _human_blur_description(page)
+    if not _wait_description_synced_to_dom(page, desc_s, _DESC_DOM_SYNC_TIMEOUT_MS):
+        raise RuntimeError(
+            "简介在超时内未完全同步到页面（可能仍在输入或风控），请人工确认后重试",
+        )
+    cool = 520 + min(len(desc_s) * 5, _DESC_POST_SYNC_COOLDOWN_CAP_MS)
+    human_wait(page, cool, spread=0.22)
+    # 单个 #话题（如文末 #RSS）也会弹联想层挡发布按钮，不能只判断「多个 #」
+    if "#" in desc_s:
+        _dismiss_topic_hashtag_popover(page)
+
+
 def _fill_contenteditable(page: Page, loc, value: str) -> bool:
     try:
+        before_click_pause(page)
         loc.click(force=True, timeout=5000)
-        page.wait_for_timeout(200)
+        human_wait(page, 260, spread=0.38)
         mod = "Meta+A" if __import__("sys").platform == "darwin" else "Control+A"
         page.keyboard.press(mod)
         page.keyboard.press("Backspace")
-        chunk = 120
-        for i in range(0, len(value), chunk):
-            part = value[i : i + chunk]
-            loc.press_sequentially(part, timeout=min(120_000, max(15_000, len(part) * 100)), delay=4)
-            page.wait_for_timeout(40)
+        human_wait(page, 180, spread=0.4)
+        i = 0
+        while i < len(value):
+            n = typing_chunk_chars()
+            part = value[i : i + n]
+            delay = typing_char_delay_ms()
+            loc.press_sequentially(
+                part,
+                timeout=min(180_000, max(20_000, len(part) * (delay + 10) * 3)),
+                delay=delay,
+            )
+            i += n
+            if i < len(value):
+                human_wait(page, typing_between_chunk_ms(), spread=0.28)
+        human_wait(page, 320, spread=0.35)
+        if "#" in value:
+            for _ in range(3):
+                try:
+                    page.keyboard.press("Escape")
+                except Exception:
+                    break
+                human_wait(page, 160, spread=0.35)
         return True
     except Exception:
         return False
@@ -216,8 +394,21 @@ def _fill_description(page: Page, value: str) -> bool:
             editable = loc.evaluate("el => el.getAttribute('contenteditable') === 'true'")
             if tag in ("input", "textarea"):
                 loc.wait_for(state="visible", timeout=5000)
+                before_click_pause(page)
                 loc.click(timeout=3000, force=True)
+                human_wait(page, 150, spread=0.4)
                 loc.fill(value, timeout=5000, force=True)
+                human_wait(page, 130, spread=0.38)
+                if "#" in value:
+                    for _ in range(3):
+                        try:
+                            loc.press("Escape")
+                        except Exception:
+                            try:
+                                page.keyboard.press("Escape")
+                            except Exception:
+                                break
+                        human_wait(page, 160, spread=0.35)
                 return True
             if editable:
                 if _fill_contenteditable(page, loc, value):
@@ -233,34 +424,33 @@ def open_video_publish_page(page: Page) -> None:
         return
 
     if "/content/upload" not in (page.url or ""):
-        page.goto(CREATOR_HOME_URL, wait_until="domcontentloaded", timeout=60_000)
-        page.wait_for_timeout(3000)
+        # 直接进上传中心，避免先刷 home 再跳转（与 check_login(..., landing_url=CONTENT_UPLOAD_URL) 配合只加载一次）
         page.goto(CONTENT_UPLOAD_URL, wait_until="domcontentloaded", timeout=60_000)
-        page.wait_for_timeout(2000)
+        human_wait(page, 2500, spread=0.28)
         cur = page.url or ""
         if "creator-micro/home" in cur or "creator-micro/login" in cur:
             raise RuntimeError(
                 "访问上传页被重定向，可能未登录或风控。请先运行 login 完成登录。"
             )
     else:
-        page.wait_for_timeout(1500)
+        human_wait(page, 1500, spread=0.28)
 
     _click_first_available(page, DRAFT_DISMISS_SELECTORS, 3000)
-    page.wait_for_timeout(500)
+    human_wait(page, 500, spread=0.4)
 
     for _ in range(3):
         if _click_first_available(page, VIDEO_TAB_SELECTORS, 8000):
             break
-        page.wait_for_timeout(1500)
+        human_wait(page, 1500, spread=0.3)
 
-    page.wait_for_timeout(1000)
+    human_wait(page, 1000, spread=0.28)
 
     if not _wait_until_video_file_input_in_dom(page, UPLOAD_PAGE_READY_TIMEOUT_MS):
         _stabilize_video_upload_panel(page)
 
     if not _wait_until_video_file_input_in_dom(page, 20_000):
         _click_first_available(page, GUIDE_SKIP_SELECTORS, 5000)
-        page.wait_for_timeout(2000)
+        human_wait(page, 2000, spread=0.28)
         _stabilize_video_upload_panel(page)
 
     if not _wait_until_video_file_input_in_dom(page, UPLOAD_PAGE_READY_TIMEOUT_MS):
@@ -281,11 +471,11 @@ def publish_video(
         raise FileNotFoundError(f"视频文件不存在: {path}")
 
     title_s = (title or "").strip()[:30]
-    desc_s = (description or "").strip()[:1000]
+    desc_s = strip_hashtags_from_description(description or "")[:1000]
     if not title_s:
         raise ValueError("标题不能为空")
     if not desc_s:
-        raise ValueError("简介不能为空")
+        raise ValueError("简介不能为空（去掉 #话题 后无正文，请检查 --description）")
 
     open_video_publish_page(page)
 
@@ -293,15 +483,19 @@ def publish_video(
         raise RuntimeError("未找到视频上传控件")
 
     if not _wait_for_any_visible(page, VIDEO_TITLE_SELECTORS, TITLE_WAIT_TIMEOUT_MS):
-        page.wait_for_timeout(1500)
+        human_wait(page, 1500, spread=0.28)
 
     if not _fill_input_or_textarea(page, VIDEO_TITLE_SELECTORS, title_s):
         raise RuntimeError(f"标题填写失败，当前 URL: {page.url}")
+
+    human_wait(page, 380, spread=0.35)
 
     if not _fill_description(page, desc_s):
         # best-effort second pass with generic textarea
         if not _fill_input_or_textarea(page, ["textarea", '[contenteditable="true"]'], desc_s):
             raise RuntimeError("简介填写失败")
+
+    _human_settle_after_description(page, desc_s)
 
     if fill_only:
         return
@@ -310,13 +504,15 @@ def publish_video(
 
 
 def _click_publish_with_confirm(page: Page) -> None:
+    maybe_think_pause(page, probability=0.08)
+    _dismiss_topic_hashtag_popover(page)
     _wait_for_any_visible(page, PUBLISH_BUTTON_SELECTORS, 15_000)
     if not _click_publish_candidate(page):
         raise RuntimeError("未找到或无法点击发布按钮")
 
-    page.wait_for_timeout(1000)
+    human_wait(page, 1000, spread=0.3)
     _click_first_available(page, CONFIRM_DIALOG_SELECTORS, 5000)
-    page.wait_for_timeout(800)
+    human_wait(page, 800, spread=0.32)
 
     if not _wait_publish_signal(page, PUBLISH_RESULT_TIMEOUT_MS):
         raise RuntimeError("已点击发布，但未检测到完成信号（请人工确认页面状态）")
@@ -332,7 +528,7 @@ def _skip_publish_misclick(inner: str) -> bool:
     return False
 
 
-def _try_click_locator_bottom_prefer(loc: Locator, max_n: int = 16) -> bool:
+def _try_click_locator_bottom_prefer(page: Page, loc: Locator, max_n: int = 16) -> bool:
     """对已有 Locator（如 filter 后的）按垂直位置选最靠下的可点元素。"""
     try:
         n = min(loc.count(), max_n)
@@ -365,6 +561,7 @@ def _try_click_locator_bottom_prefer(loc: Locator, max_n: int = 16) -> bool:
         return False
     cand = loc.nth(best_i)
     try:
+        before_click_pause(page)
         cand.scroll_into_view_if_needed()
         cand.click(timeout=5000)
         return True
@@ -372,6 +569,7 @@ def _try_click_locator_bottom_prefer(loc: Locator, max_n: int = 16) -> bool:
         handle = cand.element_handle()
         if handle:
             try:
+                before_click_pause(page)
                 handle.evaluate("el => el.click()")
                 return True
             except Exception:
@@ -381,7 +579,7 @@ def _try_click_locator_bottom_prefer(loc: Locator, max_n: int = 16) -> bool:
 
 def _try_click_selector_bottom_prefer(page: Page, sel: str, max_n: int = 16) -> bool:
     """同一选择器命中多个时，优先点视觉上最靠下的（主发布区多在底部）。"""
-    return _try_click_locator_bottom_prefer(page.locator(sel), max_n=max_n)
+    return _try_click_locator_bottom_prefer(page, page.locator(sel), max_n=max_n)
 
 
 def _click_post_editor_bar_exact_publish(page: Page) -> bool:
@@ -396,7 +594,7 @@ def _click_post_editor_bar_exact_publish(page: Page) -> bool:
         'button[class*="button-"][class*="primary-"][class*="fixed-"]',
     ):
         loc = page.locator(pat).filter(has_text=exact)
-        if _try_click_locator_bottom_prefer(loc, max_n=10):
+        if _try_click_locator_bottom_prefer(page, loc, max_n=10):
             return True
     return False
 
@@ -413,11 +611,11 @@ def _click_douyin_master_exact_publish(page: Page) -> bool:
         "button[class*='douyin-creator-master-button']",
     ):
         loc = page.locator(pat).filter(has_text=exact)
-        if _try_click_locator_bottom_prefer(loc, max_n=12):
+        if _try_click_locator_bottom_prefer(page, loc, max_n=12):
             return True
     for pat in ("button.semi-button-primary", "button[class*='semi-button-primary']"):
         loc = page.locator(pat).filter(has_text=exact)
-        if _try_click_locator_bottom_prefer(loc, max_n=12):
+        if _try_click_locator_bottom_prefer(page, loc, max_n=12):
             return True
     return False
 
@@ -457,6 +655,7 @@ def _click_bottom_most_exact_publish(page: Page) -> bool:
         return False
     cand = loc.nth(best_i)
     try:
+        before_click_pause(page)
         cand.scroll_into_view_if_needed()
         cand.click(timeout=5000)
         return True
@@ -464,6 +663,7 @@ def _click_bottom_most_exact_publish(page: Page) -> bool:
         handle = cand.element_handle()
         if handle:
             try:
+                before_click_pause(page)
                 handle.evaluate("el => el.click()")
                 return True
             except Exception:
@@ -483,6 +683,7 @@ def _click_publish_candidate(page: Page) -> bool:
         return True
     exact = re.compile(r"^\s*发布\s*$")
     if _try_click_locator_bottom_prefer(
+        page,
         page.locator("button").filter(has_text=exact),
         max_n=32,
     ):
@@ -490,30 +691,38 @@ def _click_publish_candidate(page: Page) -> bool:
     return False
 
 
+def _url_suggests_publish_submitted(url: str) -> bool:
+    """发布后常跳转到作品/内容管理；避免「已离开上传页但 toast 未出」被瞬时判败。"""
+    u = url or ""
+    if "/creator-micro/login" in u:
+        return False
+    markers = (
+        "/content/manage",
+        "/content/works",
+        "/creator-micro/content/manage",
+        "/creator-micro/content/works",
+    )
+    return any(m in u for m in markers)
+
+
 def _wait_publish_signal(page: Page, timeout_ms: int) -> bool:
     success_sels = [
-        'text=/发布成功|发布完成|提交成功|审核中|已提交/',
+        'text=/发布成功|发布完成|提交成功|审核中|已提交|上传成功|已发布/',
         'text="作品管理"',
         'a:has-text("作品管理")',
     ]
     deadline = time.monotonic() + timeout_ms / 1000.0
     while time.monotonic() < deadline:
         url = page.url or ""
-        if "/content/upload" not in url:
-            for sel in success_sels:
-                try:
-                    r = page.locator(sel)
-                    if r.count() and r.first.is_visible(timeout=400):
-                        return True
-                except Exception:
-                    continue
-            return False
         for sel in success_sels:
             try:
                 r = page.locator(sel)
-                if r.count() and r.first.is_visible(timeout=400):
+                if r.count() and r.first.is_visible(timeout=800):
                     return True
             except Exception:
                 continue
-        page.wait_for_timeout(1000)
+        # 旧逻辑在「已离开 /content/upload」时若未立刻匹配文案就 return False，导致实际上已发布仍抛错、CLI 退出码 1。
+        if "/content/upload" not in url and _url_suggests_publish_submitted(url):
+            return True
+        human_wait(page, 1000, spread=0.22)
     return False
