@@ -18,6 +18,18 @@ def profile_dir() -> Path:
     return _home() / ".douyin-py" / "profile"
 
 
+def cdp_profile_dir() -> Path:
+    """Chrome user-data-dir when 本工具负责拉起带 CDP 的 Chrome（与 Node 版 ~/.douyin/chrome-profile 对齐）。"""
+    raw = os.environ.get("DOUYIN_PY_CDP_PROFILE_DIR", "") or os.environ.get("DOUYIN_PROFILE_DIR", "")
+    if raw.strip():
+        return Path(raw).expanduser().resolve()
+    return _home() / ".douyin" / "chrome-profile"
+
+
+def cdp_port_from_env() -> int:
+    return int(os.environ.get("DOUYIN_PY_CDP_PORT", "7222"))
+
+
 CREATOR_HOME_URL = "https://creator.douyin.com/creator-micro/home"
 CONTENT_UPLOAD_URL = "https://creator.douyin.com/creator-micro/content/upload"
 

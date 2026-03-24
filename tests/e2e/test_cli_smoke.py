@@ -19,6 +19,7 @@ def test_e2e_cli_check_login_smoke() -> None:
             sys.executable,
             "-m",
             "douyin_publisher.cli",
+            "--legacy-profile",
             "check-login",
             "--profile",
             profile,

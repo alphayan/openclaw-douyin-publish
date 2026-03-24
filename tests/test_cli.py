@@ -13,6 +13,17 @@ def test_parser_login_defaults() -> None:
     assert args.command == "login"
     assert args.timeout > 0
     assert args.interval > 0
+    assert args.legacy_profile is False
+    assert args.cdp_port is None
+
+
+def test_parser_global_cdp_flags() -> None:
+    args = build_parser().parse_args(["--legacy-profile", "check-login"])
+    assert args.legacy_profile is True
+    assert args.command == "check-login"
+    args2 = build_parser().parse_args(["--cdp-port", "9333", "login"])
+    assert args2.cdp_port == 9333
+    assert args2.command == "login"
 
 
 def test_parser_login_timeout() -> None:

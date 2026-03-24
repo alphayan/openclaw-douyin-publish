@@ -2,7 +2,7 @@
 
 基于 **Python + Playwright** 的最小抖音创作者中心工具：仅支持 **登录** 与 **发布视频**（填表默认不点最终发布，可选自动发布）。
 
-与仓库内 TypeScript 版 `douyin-publisher` 并行存在，使用独立持久化 profile（默认 `~/.douyin-py/profile`）。
+**默认**连接本机 **Chrome 远程调试 `127.0.0.1:7222`**（与 Node 版 `douyin-publisher` / `npm run launch-chrome` 一致）：若 7222 已在监听则直接接入；否则自动拉起 Chrome（`--user-data-dir` 默认 `~/.douyin/chrome-profile`）。若要用旧行为（Playwright 自起 Chromium + `~/.douyin-py/profile`），请加 **`--legacy-profile`**。
 
 ## 环境要求
 
@@ -31,24 +31,31 @@ playwright install chromium
 
 **说明：** macOS 上常只有 `python3`、没有 `python`。请用下面 **`python3`**，或先 `source .venv/bin/activate` 再用 `python -m ...`。
 
+全局参数须写在子命令**前**，例如：`python3 -m douyin_publisher.cli --cdp-port 7222 check-login`。
+
 ```bash
-# 方式一（推荐写死 python3，避免 command not found）
-python3 -m douyin_publisher.cli login
+# 默认：CDP 7222（先检测端口，未监听则自动起 Chrome + ~/.douyin/chrome-profile）
 python3 -m douyin_publisher.cli check-login
 python3 -m douyin_publisher.cli publish-video \
   --video "/绝对路径/video.mp4" \
   --title "标题" \
   --description "简介"
 
+# 指定端口（默认即为 7222，一般可省略）
+python3 -m douyin_publisher.cli --cdp-port 7222 check-login
+
+# 旧模式：Playwright 自起 Chromium，profile 默认 ~/.douyin-py/profile
+python3 -m douyin_publisher.cli --legacy-profile login
+
 # 或使用 venv 里的解释器（不依赖 PATH）
 ./.venv/bin/python -m douyin_publisher.cli publish-video --video "..." --title "..." --description "..."
 
 # 方式二（安装后 entry point）
-douyin-publish-py login
+douyin-publish-py check-login
 ```
 
-- `login`：打开创作者中心，在浏览器内扫码/登录；登录态写入 profile。
-- `check-login`：检测当前 profile 是否已登录（进程退出码 0/1）。
+- `login`：打开创作者中心，在浏览器内扫码/登录；**CDP 模式**下登录态在 Chrome 的 user-data-dir（默认 `~/.douyin/chrome-profile`）。
+- `check-login`：检测当前浏览器会话是否已登录创作者（进程退出码 0/1）。
 - `publish-video`：进入上传页、上传视频、填写标题与简介。  
   - **默认**：仅填表，不点「发布」（便于等大文件传完再人工确认）。  
   - **`--auto-publish`**：填完后尝试自动点击发布并处理常见确认弹窗。
@@ -57,7 +64,10 @@ douyin-publish-py login
 
 | 变量 | 说明 |
 |------|------|
-| `DOUYIN_PY_PROFILE_DIR` | 持久化浏览器目录（覆盖默认 `~/.douyin-py/profile`） |
+| `DOUYIN_PY_CDP_PORT` | CDP 端口，默认 **7222**（未使用 `--legacy-profile` 时） |
+| `DOUYIN_PY_CDP_PROFILE_DIR` / `DOUYIN_PROFILE_DIR` | 本工具**自动拉起** Chrome 时的 `--user-data-dir`，默认 `~/.douyin/chrome-profile` |
+| `CHROME_BIN` | 自动拉起 Chrome 时使用的可执行文件路径 |
+| `DOUYIN_PY_PROFILE_DIR` | **仅 `--legacy-profile`**：Playwright profile，默认 `~/.douyin-py/profile` |
 | `DOUYIN_PY_LOGIN_TIMEOUT` | `login` 默认等待超时秒数（默认 300） |
 | `DOUYIN_PY_LOGIN_INTERVAL` | 登录轮询间隔秒数（默认 5） |
 | `DOUYIN_PY_NO_PAUSE` | 非空时多数场景不等待 `input()`；**`publish-video` 默认仅填表时仍会等待 Enter**，避免未点发布就关浏览器 |

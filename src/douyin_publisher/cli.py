@@ -5,16 +5,38 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 
-from douyin_publisher.browser import get_or_create_page, persistent_browser
+from douyin_publisher.browser import cdp_browser, get_or_create_page, persistent_browser
 from douyin_publisher.config import (
     DEFAULT_LOGIN_WAIT_TIMEOUT_SEC,
     DEFAULT_POLL_INTERVAL_SEC,
+    cdp_port_from_env,
+    cdp_profile_dir,
     profile_dir,
 )
 from douyin_publisher.login import check_login, open_creator_for_login, wait_for_login
 from douyin_publisher.video_publish import publish_video
+
+
+@contextmanager
+def _cli_browser(args: argparse.Namespace) -> Generator[tuple, None, None]:
+    """默认 CDP 7222（本机 Chrome）；--legacy-profile 时用 Playwright 自起 Chromium + ~/.douyin-py/profile。"""
+    if getattr(args, "legacy_profile", False):
+        prof = Path(args.profile) if getattr(args, "profile", None) else profile_dir()
+        with persistent_browser(prof) as pair:
+            yield pair
+        return
+    port = args.cdp_port if args.cdp_port is not None else cdp_port_from_env()
+    cdp_prof = (
+        Path(args.profile).expanduser().resolve()
+        if getattr(args, "profile", None)
+        else cdp_profile_dir()
+    )
+    with cdp_browser(port, cdp_prof) as pair:
+        yield pair
 
 
 def _pause_before_close(
@@ -32,9 +54,9 @@ def _pause_before_close(
 
 
 def _cmd_login(args: argparse.Namespace) -> int:
-    prof = Path(args.profile) if getattr(args, "profile", None) else profile_dir()
-    with persistent_browser(prof) as (_pw, context):
-        page = get_or_create_page(context)
+    prefer_cdp = not getattr(args, "legacy_profile", False)
+    with _cli_browser(args) as (_pw, context):
+        page = get_or_create_page(context, prefer_creator_host=prefer_cdp)
         open_creator_for_login(page)
         print("请在浏览器中完成登录（扫码等）。等待登录…")
         ok = wait_for_login(
@@ -53,9 +75,9 @@ def _cmd_login(args: argparse.Namespace) -> int:
 
 
 def _cmd_check_login(args: argparse.Namespace) -> int:
-    prof = Path(args.profile) if getattr(args, "profile", None) else profile_dir()
-    with persistent_browser(prof) as (_pw, context):
-        page = get_or_create_page(context)
+    prefer_cdp = not getattr(args, "legacy_profile", False)
+    with _cli_browser(args) as (_pw, context):
+        page = get_or_create_page(context, prefer_creator_host=prefer_cdp)
         ok = check_login(context, page, navigate=True)
         if ok:
             print("已登录")
@@ -65,16 +87,17 @@ def _cmd_check_login(args: argparse.Namespace) -> int:
 
 
 def _cmd_publish_video(args: argparse.Namespace) -> int:
-    prof = Path(args.profile) if getattr(args, "profile", None) else profile_dir()
     video = Path(args.video).expanduser().resolve()
     auto = bool(getattr(args, "auto_publish", False))
     fill_only = not auto
+    prefer_cdp = not getattr(args, "legacy_profile", False)
 
-    with persistent_browser(prof) as (_pw, context):
-        page = get_or_create_page(context)
+    with _cli_browser(args) as (_pw, context):
+        page = get_or_create_page(context, prefer_creator_host=prefer_cdp)
         if not check_login(context, page, navigate=True):
             print(
-                f"未登录，请先运行: {sys.executable} -m douyin_publisher.cli login",
+                f"未登录，请先运行（与本次相同的全局参数，如 --legacy-profile / --cdp-port）:\n"
+                f"  {sys.executable} -m douyin_publisher.cli login",
                 file=sys.stderr,
             )
             return 1
@@ -107,10 +130,25 @@ def _cmd_publish_video(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="douyin_publisher", description="抖音创作者中心：登录与视频发布（Python + Playwright）")
     p.add_argument(
+        "--legacy-profile",
+        action="store_true",
+        help="不用 CDP：由 Playwright 自起 Chromium，使用 --profile / ~/.douyin-py/profile",
+    )
+    p.add_argument(
+        "--cdp-port",
+        type=int,
+        default=None,
+        metavar="PORT",
+        help="Chrome 远程调试端口，默认 7222（可用 DOUYIN_PY_CDP_PORT）",
+    )
+    p.add_argument(
         "--profile",
         type=str,
         default=None,
-        help="持久化浏览器目录（默认 ~/.douyin-py/profile 或 DOUYIN_PY_PROFILE_DIR）",
+        help=(
+            "legacy：Playwright profile 目录。CDP：若本工具负责拉起 Chrome，则为 Chrome 的 --user-data-dir"
+            "（默认 ~/.douyin/chrome-profile）；若 7222 已监听则仅连接，不切换已运行实例的目录。"
+        ),
     )
     sub = p.add_subparsers(dest="command", required=True)
 
