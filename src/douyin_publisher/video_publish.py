@@ -20,6 +20,7 @@ from douyin_publisher.selectors import (
     DRAFT_DISMISS_SELECTORS,
     GUIDE_SKIP_SELECTORS,
     PUBLISH_BUTTON_SELECTORS,
+    PUBLISH_PRIORITY_SELECTORS,
     VIDEO_FILE_INPUT_SELECTORS,
     VIDEO_READY_FALLBACK_SELECTORS,
     VIDEO_TAB_SELECTORS,
@@ -320,36 +321,105 @@ def _click_publish_with_confirm(page: Page) -> None:
         raise RuntimeError("已点击发布，但未检测到完成信号（请人工确认页面状态）")
 
 
-def _click_publish_candidate(page: Page) -> bool:
-    for sel in PUBLISH_BUTTON_SELECTORS:
-        loc = page.locator(sel)
+def _try_click_selector_bottom_prefer(page: Page, sel: str, max_n: int = 16) -> bool:
+    """同一选择器命中多个时，优先点视觉上最靠下的（主发布区多在底部）。"""
+    loc = page.locator(sel)
+    try:
+        n = min(loc.count(), max_n)
+    except Exception:
+        return False
+    best_i = -1
+    best_bottom = -1.0
+    for i in range(n):
+        cand = loc.nth(i)
         try:
-            n = min(loc.count(), 3)
+            if not cand.is_visible(timeout=900):
+                continue
+            if not cand.is_enabled():
+                continue
+            box = cand.bounding_box()
+            if not box:
+                continue
+            if box["y"] < 64:
+                continue
+            bottom = box["y"] + box["height"]
+            if bottom > best_bottom:
+                best_bottom = bottom
+                best_i = i
         except Exception:
             continue
-        for i in range(n):
-            cand = loc.nth(i)
+    if best_i < 0:
+        return False
+    cand = loc.nth(best_i)
+    try:
+        cand.scroll_into_view_if_needed()
+        cand.click(timeout=5000)
+        return True
+    except Exception:
+        handle = cand.element_handle()
+        if handle:
             try:
-                if not cand.is_visible(timeout=1200):
-                    continue
-                if not cand.is_enabled():
-                    continue
-                cand.scroll_into_view_if_needed()
-                try:
-                    cand.click(timeout=1800, trial=True)
-                except Exception:
-                    pass
-                cand.click(timeout=4000)
+                handle.evaluate("el => el.click()")
                 return True
             except Exception:
-                handle = cand.element_handle()
-                if handle:
-                    try:
-                        handle.evaluate("el => el.click()")
-                        return True
-                    except Exception:
-                        pass
+                pass
     return False
+
+
+def _click_bottom_most_exact_publish(page: Page) -> bool:
+    """兜底：所有可见 button 中文案去空白后恰好为「发布」的，取最靠下的再点。"""
+    loc = page.locator("button:has-text('发布')")
+    try:
+        n = min(loc.count(), 48)
+    except Exception:
+        return False
+    best_i = -1
+    best_bottom = -1.0
+    for i in range(n):
+        cand = loc.nth(i)
+        try:
+            if not cand.is_visible(timeout=500):
+                continue
+            if not cand.is_enabled():
+                continue
+            raw = cand.inner_text(timeout=600) or ""
+            compact = "".join(raw.split())
+            if compact != "发布":
+                continue
+            box = cand.bounding_box()
+            if not box or box["y"] < 64:
+                continue
+            bottom = box["y"] + box["height"]
+            if bottom > best_bottom:
+                best_bottom = bottom
+                best_i = i
+        except Exception:
+            continue
+    if best_i < 0:
+        return False
+    cand = loc.nth(best_i)
+    try:
+        cand.scroll_into_view_if_needed()
+        cand.click(timeout=5000)
+        return True
+    except Exception:
+        handle = cand.element_handle()
+        if handle:
+            try:
+                handle.evaluate("el => el.click()")
+                return True
+            except Exception:
+                pass
+    return False
+
+
+def _click_publish_candidate(page: Page) -> bool:
+    for sel in PUBLISH_PRIORITY_SELECTORS:
+        if _try_click_selector_bottom_prefer(page, sel):
+            return True
+    if _click_bottom_most_exact_publish(page):
+        return True
+    return _try_click_selector_bottom_prefer(page, 'button:has-text("发布")', max_n=24)
 
 
 def _wait_publish_signal(page: Page, timeout_ms: int) -> bool:

@@ -76,14 +76,25 @@ LOGGED_OUT_SELECTORS = [
     '[role="dialog"]:has-text("登录")',
 ]
 
-# Publish button candidates (auto-publish)
-PUBLISH_BUTTON_SELECTORS = [
+# Publish button candidates (auto-publish) — 由具体到泛化；勿把裸「发布」放最前，易点到 Tab/侧栏
+PUBLISH_PRIORITY_SELECTORS = [
     'button:has-text("确认发布")',
     'button:has-text("发布作品")',
     'button:has-text("立即发布")',
+    'button.semi-button-primary:has-text("发布")',
+    'button[class*="semi-button-primary"]:has-text("发布")',
+    'button[class*="button-primary"]:has-text("发布")',
+    '[class*="footer"] button:has-text("发布")',
+    '[class*="Footer"] button:has-text("发布")',
+    '[class*="toolbar"] button:has-text("发布")',
+    '[class*="Toolbar"] button:has-text("发布")',
+    '[class*="submit"] button:has-text("发布")',
+    '[class*="Submit"] button:has-text("发布")',
     '[role="dialog"] button:has-text("发布")',
-    'button:has-text("发布")',
 ]
+
+# 兼容旧名：完整列表（点击逻辑应优先用 PUBLISH_PRIORITY_SELECTORS + 底部主按钮启发式）
+PUBLISH_BUTTON_SELECTORS = PUBLISH_PRIORITY_SELECTORS + ['button:has-text("发布")']
 
 CONFIRM_DIALOG_SELECTORS = [
     '[role="dialog"] button:has-text("确认发布")',
