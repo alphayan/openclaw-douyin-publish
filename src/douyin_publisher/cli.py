@@ -25,7 +25,11 @@ from douyin_publisher.video_publish import publish_video
 def _cli_browser(args: argparse.Namespace) -> Generator[tuple, None, None]:
     """默认 CDP 7222（本机 Chrome）；--legacy-profile 时用 Playwright 自起 Chromium + ~/.douyin-py/profile。"""
     if getattr(args, "legacy_profile", False):
-        prof = Path(args.profile) if getattr(args, "profile", None) else profile_dir()
+        prof = (
+            Path(args.profile).expanduser().resolve()
+            if getattr(args, "profile", None)
+            else profile_dir()
+        )
         with persistent_browser(prof) as pair:
             yield pair
         return

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from unittest.mock import patch
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 
-from douyin_publisher.cli import build_parser, main
+from douyin_publisher.cli import _cli_browser, build_parser, main
 
 
 def test_parser_login_defaults() -> None:
@@ -86,3 +87,22 @@ def test_main_login_no_fill_only_attribute_error() -> None:
 def test_main_check_login_no_fill_only_attribute_error() -> None:
     with patch("douyin_publisher.cli._cmd_check_login", return_value=0):
         assert main(["check-login"]) == 0
+
+
+def test_cli_browser_legacy_profile_expands_tilde() -> None:
+    """--legacy-profile --profile ~/x 须 expanduser，避免 mkdir 使用字面 ~/。"""
+    args = build_parser().parse_args(
+        ["--legacy-profile", "--profile", "~/douyin_py_tilde_test_profile", "check-login"],
+    )
+    with patch("douyin_publisher.cli.persistent_browser") as pb:
+        cm = MagicMock()
+        cm.__enter__.return_value = (None, None)
+        cm.__exit__.return_value = False
+        pb.return_value = cm
+        with _cli_browser(args):
+            pass
+        pb.assert_called_once()
+        prof: Path = pb.call_args[0][0]
+        assert "~" not in str(prof)
+        assert prof.is_absolute()
+        assert prof.name == "douyin_py_tilde_test_profile"
