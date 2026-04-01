@@ -23,5 +23,6 @@ def test_human_wait_fixed_when_off(human_off: None) -> None:
 
 def test_typing_delays_deterministic_when_off(human_off: None) -> None:
     assert humanize.typing_char_delay_ms() == 18
+    assert humanize.typing_title_char_delay_ms() == 14
     assert humanize.typing_chunk_chars() == 72
     assert humanize.typing_between_chunk_ms() == 120

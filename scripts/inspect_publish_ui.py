@@ -14,7 +14,7 @@ import os
 import sys
 from pathlib import Path
 
-# 包根: .../douyin-publisher-py
+# 包根: 本仓库根目录（clone 后的 douyin-publisher-py 等目录名）
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 

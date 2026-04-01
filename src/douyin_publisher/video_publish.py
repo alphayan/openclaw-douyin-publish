@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import random
 import re
+import sys
 import time
 from pathlib import Path
 
@@ -16,12 +18,14 @@ from douyin_publisher.config import (
 )
 from douyin_publisher.humanize import (
     before_click_pause,
+    human_mode_on,
     human_poll_wait,
     human_wait,
     maybe_think_pause,
     typing_between_chunk_ms,
     typing_char_delay_ms,
     typing_chunk_chars,
+    typing_title_char_delay_ms,
 )
 from douyin_publisher.selectors import (
     CONFIRM_DIALOG_SELECTORS,
@@ -230,12 +234,94 @@ def _fill_input_or_textarea(page: Page, selectors: list[str], value: str) -> boo
                 continue
             loc = root.first
             loc.wait_for(state="visible", timeout=5000)
+            loc.scroll_into_view_if_needed(timeout=3000)
             before_click_pause(page)
             loc.click(timeout=3000, force=True)
             human_wait(page, 160, spread=0.42)
             loc.fill(value, timeout=5000, force=True)
             human_wait(page, 120, spread=0.4)
             return True
+        except Exception:
+            continue
+    return False
+
+
+def _human_type_into_field(
+    page: Page,
+    loc: Locator,
+    value: str,
+    *,
+    title_like: bool,
+) -> bool:
+    """全选清空后 press_sequentially；title_like 时用更短的随机 burst（标题栏）。"""
+    try:
+        before_click_pause(page)
+        loc.scroll_into_view_if_needed(timeout=3000)
+        loc.click(force=True, timeout=5000)
+        human_wait(page, 160 if title_like else 260, spread=0.38)
+        mod = "Meta+A" if sys.platform == "darwin" else "Control+A"
+        page.keyboard.press(mod)
+        page.keyboard.press("Backspace")
+        human_wait(page, 180, spread=0.4)
+        i = 0
+        n_val = len(value)
+        while i < n_val:
+            if title_like:
+                remaining = n_val - i
+                n = min(max(1, random.randint(2, 8)), remaining)
+                delay = typing_title_char_delay_ms()
+            else:
+                n = typing_chunk_chars()
+                n = min(n, n_val - i)
+                delay = typing_char_delay_ms()
+            part = value[i : i + n]
+            loc.press_sequentially(
+                part,
+                timeout=min(180_000, max(20_000, len(part) * (delay + 10) * 3)),
+                delay=delay,
+            )
+            i += n
+            if i < n_val:
+                between = (
+                    random.randint(40, 220)
+                    if title_like
+                    else typing_between_chunk_ms()
+                )
+                human_wait(page, between, spread=0.3 if title_like else 0.28)
+        human_wait(page, 220 if title_like else 320, spread=0.35)
+        if "#" in value:
+            for _ in range(3):
+                try:
+                    page.keyboard.press("Escape")
+                except Exception:
+                    break
+                human_wait(page, 160, spread=0.35)
+        return True
+    except Exception:
+        return False
+
+
+def _fill_title_on_page(page: Page, title_s: str) -> bool:
+    """标题：拟人模式下逐段输入，减少瞬时 fill；否则保持 fill。"""
+    for sel in VIDEO_TITLE_SELECTORS:
+        try:
+            root = page.locator(sel)
+            if root.count() == 0:
+                continue
+            loc = root.first
+            loc.wait_for(state="visible", timeout=5000)
+            loc.scroll_into_view_if_needed(timeout=3000)
+            if human_mode_on():
+                if _human_type_into_field(page, loc, title_s, title_like=True):
+                    human_wait(page, 120, spread=0.38)
+                    return True
+            else:
+                before_click_pause(page)
+                loc.click(timeout=3000, force=True)
+                human_wait(page, 160, spread=0.42)
+                loc.fill(title_s, timeout=5000, force=True)
+                human_wait(page, 120, spread=0.4)
+                return True
         except Exception:
             continue
     return False
@@ -349,38 +435,7 @@ def _human_settle_after_description(page: Page, desc_s: str) -> None:
 
 
 def _fill_contenteditable(page: Page, loc, value: str) -> bool:
-    try:
-        before_click_pause(page)
-        loc.click(force=True, timeout=5000)
-        human_wait(page, 260, spread=0.38)
-        mod = "Meta+A" if __import__("sys").platform == "darwin" else "Control+A"
-        page.keyboard.press(mod)
-        page.keyboard.press("Backspace")
-        human_wait(page, 180, spread=0.4)
-        i = 0
-        while i < len(value):
-            n = typing_chunk_chars()
-            part = value[i : i + n]
-            delay = typing_char_delay_ms()
-            loc.press_sequentially(
-                part,
-                timeout=min(180_000, max(20_000, len(part) * (delay + 10) * 3)),
-                delay=delay,
-            )
-            i += n
-            if i < len(value):
-                human_wait(page, typing_between_chunk_ms(), spread=0.28)
-        human_wait(page, 320, spread=0.35)
-        if "#" in value:
-            for _ in range(3):
-                try:
-                    page.keyboard.press("Escape")
-                except Exception:
-                    break
-                human_wait(page, 160, spread=0.35)
-        return True
-    except Exception:
-        return False
+    return _human_type_into_field(page, loc, value, title_like=False)
 
 
 def _fill_description(page: Page, value: str) -> bool:
@@ -394,6 +449,12 @@ def _fill_description(page: Page, value: str) -> bool:
             editable = loc.evaluate("el => el.getAttribute('contenteditable') === 'true'")
             if tag in ("input", "textarea"):
                 loc.wait_for(state="visible", timeout=5000)
+                loc.scroll_into_view_if_needed(timeout=3000)
+                if human_mode_on():
+                    if _human_type_into_field(page, loc, value, title_like=False):
+                        human_wait(page, 130, spread=0.38)
+                        return True
+                    continue
                 before_click_pause(page)
                 loc.click(timeout=3000, force=True)
                 human_wait(page, 150, spread=0.4)
@@ -485,7 +546,7 @@ def publish_video(
     if not _wait_for_any_visible(page, VIDEO_TITLE_SELECTORS, TITLE_WAIT_TIMEOUT_MS):
         human_wait(page, 1500, spread=0.28)
 
-    if not _fill_input_or_textarea(page, VIDEO_TITLE_SELECTORS, title_s):
+    if not _fill_title_on_page(page, title_s):
         raise RuntimeError(f"标题填写失败，当前 URL: {page.url}")
 
     human_wait(page, 380, spread=0.35)
