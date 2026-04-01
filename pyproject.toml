@@ -4,9 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "douyin-publisher-py"
-version = "0.1.0"
+version = "0.1.2"
 description = "Minimal Douyin creator video publish CLI (Python + Playwright)"
 readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.10"
 dependencies = [
     "playwright>=1.40.0",
@@ -14,6 +15,11 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=7.0"]
+
+[project.urls]
+Homepage = "https://github.com/OWNER/REPO"
+Repository = "https://github.com/OWNER/REPO"
+Issues = "https://github.com/OWNER/REPO/issues"
 
 [project.scripts]
 douyin-publish-py = "douyin_publisher.cli:main"
