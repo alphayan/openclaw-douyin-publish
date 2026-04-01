@@ -1,5 +1,7 @@
 # douyin-publisher-py
 
+**GitHub：** [alphayan/openclaw-douyin-publish](https://github.com/alphayan/openclaw-douyin-publish)
+
 ## 项目概览
 
 本仓库是面向 **[OpenClaw](https://docs.openclaw.ai/tools/creating-skills)** 的 **独立技能包（skill runtime repository）**：仓库根目录 [`SKILL.md`](SKILL.md) 为 **技能入口**（YAML frontmatter + Agent 指令）；**Python + Playwright CLI**（`src/douyin_publisher`）为实际执行发布的运行时。目标分发形态包括通过 **[ClawHub](https://docs.openclaw.ai/tools/clawhub)** 等指标共享技能（安装与目录约定以 ClawHub/OpenClaw 当前文档为准）。
@@ -18,7 +20,7 @@
 - **安装**（建议在仓库根使用虚拟环境）：
 
 ```bash
-cd /path/to/douyin-publisher-py   # 克隆后的仓库根目录
+cd /path/to/openclaw-douyin-publish   # 克隆 https://github.com/alphayan/openclaw-douyin-publish 后的目录
 python3 -m venv .venv
 source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
@@ -99,7 +101,7 @@ DOUYIN_PY_NO_PAUSE=1 ./.venv/bin/python -m douyin_publisher.cli publish-video \
 ## 测试
 
 ```bash
-cd /path/to/douyin-publisher-py
+cd /path/to/openclaw-douyin-publish
 PYTHONPATH=src pytest tests/ -v
 # 或
 pip install -e ".[dev]"
@@ -143,5 +145,5 @@ DOUYIN_PY_CDP_PORT=7222 python3 scripts/inspect_publish_ui.py --goto-upload --wa
 
 ## 包元数据与 Fork 说明
 
-- `pyproject.toml` 中 `[project.urls]` 使用占位 **`https://github.com/OWNER/REPO`**，发布到真实 GitHub 时请替换为 **你的** `Homepage` / `Repository` / `Issues`。
-- Fork 后把说明里的 `/path/to/douyin-publisher-py` 理解为你的克隆路径即可。
+- `pyproject.toml` 中 `[project.urls]` 已指向 **[openclaw-douyin-publish](https://github.com/alphayan/openclaw-douyin-publish)**；若你 Fork 到自己的命名空间，请同步改掉 `Homepage` / `Repository` / `Issues`。
+- PyPI 包名仍为 **`douyin-publisher-py`**（`pyproject.toml` 的 `project.name`），与 GitHub 仓库名可以不同。

@@ -3,6 +3,7 @@ name: douyin_publisher_py
 description: 抖音创作者中心视频发布（Python + Playwright）：检查登录、上传并填写表单、可选自动发布。
 metadata:
   openclaw:
+    homepage: "https://github.com/alphayan/openclaw-douyin-publish"
     os:
       - darwin
       - linux
