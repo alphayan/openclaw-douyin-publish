@@ -7,6 +7,7 @@ metadata:
     os:
       - darwin
       - linux
+      - windows
     requires:
       bins:
         - python3

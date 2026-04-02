@@ -27,6 +27,21 @@ pip install -e ".[dev]"
 playwright install chromium
 ```
 
+<details>
+<summary>Windows (PowerShell)</summary>
+
+```powershell
+cd C:\path\to\douyin
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+playwright install chromium
+```
+
+验证：`python -m douyin_publisher.cli check-login`
+
+</details>
+
 单机验证：`python3 -m douyin_publisher.cli check-login`（默认 CDP 7222）。
 
 ## 常用命令
@@ -51,6 +66,22 @@ python3 -m douyin_publisher.cli --legacy-profile login
 douyin-publish-py check-login
 ```
 
+<details>
+<summary>Windows (PowerShell) 命令对照</summary>
+
+```powershell
+python -m douyin_publisher.cli check-login
+python -m douyin_publisher.cli publish-video `
+  --video "C:\绝对路径\video.mp4" --title "标题" --description "简介"
+
+# 无人值守
+$env:DOUYIN_PY_NO_PAUSE="1"
+python -m douyin_publisher.cli publish-video `
+  --video "C:\绝对路径\video.mp4" --title "标题" --description "简介" --auto-publish
+```
+
+</details>
+
 - `login`：打开创作者中心扫码/登录；CDP 模式下登录态在 Chrome 的 user-data-dir（默认 `~/.douyin/chrome-profile`）。
 - `check-login`：是否已登录（退出码 0/1）。
 - `publish-video`：上传、填标题与简介；默认**不**点最终「发布」；**`--auto-publish`** 尝试自动发布。简介提交前会**去掉 `#话题`**；删光后若为空会报错。
@@ -73,6 +104,8 @@ DOUYIN_PY_NO_PAUSE=1 ./.venv/bin/python -m douyin_publisher.cli publish-video \
 ```
 
 ## 环境变量
+
+> **Windows PowerShell** 设置环境变量：`$env:VAR="值"`；CMD 下：`set VAR=值`。
 
 | 变量 | 说明 |
 |------|------|
