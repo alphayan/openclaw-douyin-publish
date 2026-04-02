@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import platform
+import shutil
 import socket
 import subprocess
 import time
@@ -14,6 +15,9 @@ from typing import Generator
 from playwright.sync_api import Browser, BrowserContext, Playwright, sync_playwright
 
 from douyin_publisher.config import CREATOR_HOME_URL, cdp_profile_dir, profile_dir
+
+_WIN_CREATE_NEW_PROCESS_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+_WIN_DETACHED_PROCESS = getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
 
 
 def create_persistent_context(pw: Playwright, user_data_dir: Path) -> BrowserContext:
@@ -58,18 +62,50 @@ def _find_chrome_executable() -> str | None:
     chrome_bin = os.environ.get("CHROME_BIN", "").strip()
     if chrome_bin and Path(chrome_bin).is_file():
         return chrome_bin
-    import shutil
 
     for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
         p = shutil.which(name)
         if p:
             return p
-    mac = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
-    if mac.is_file():
-        return str(mac)
-    mac_c = Path("/Applications/Chromium.app/Contents/MacOS/Chromium")
-    if mac_c.is_file():
-        return str(mac_c)
+
+    if platform.system() == "Darwin":
+        mac = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+        if mac.is_file():
+            return str(mac)
+        mac_c = Path("/Applications/Chromium.app/Contents/MacOS/Chromium")
+        if mac_c.is_file():
+            return str(mac_c)
+
+    if platform.system() == "Windows":
+        try:
+            import winreg
+        except ImportError:
+            winreg = None  # type: ignore[assignment]
+        if winreg is not None:
+            for reg_path in (
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe",
+            ):
+                for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+                    try:
+                        with winreg.OpenKey(hive, reg_path) as key:
+                            val, _ = winreg.QueryValueEx(key, "")
+                            if val and Path(val).is_file():
+                                return str(val)
+                    except OSError:
+                        continue
+        for env_var in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+            base = os.environ.get(env_var, "")
+            if not base:
+                continue
+            # 使用正斜杠：Path 在 Windows 上同样合法，在 POSIX 上可避免反斜杠被视为单段文件名
+            for rel in (
+                "Google/Chrome/Application/chrome.exe",
+                "Chromium/Application/chrome.exe",
+            ):
+                p = Path(base) / rel
+                if p.is_file():
+                    return str(p)
+
     return None
 
 
@@ -117,6 +153,23 @@ def _launch_chrome_with_cdp(port: int, user_data_dir: Path, start_url: str) -> N
             ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+        )
+        return
+
+    if system == "Windows":
+        subprocess.Popen(
+            [
+                chrome,
+                f"--remote-debugging-port={port}",
+                f"--user-data-dir={user_data_dir}",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--start-maximized",
+                start_url,
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=_WIN_CREATE_NEW_PROCESS_GROUP | _WIN_DETACHED_PROCESS,
         )
         return
 
